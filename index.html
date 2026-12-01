@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>相册选择图片预览</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    background: #f5f6fa; color: #222; min-height: 100vh; padding: 24px;
+  }
+  .container { max-width: 960px; margin: 0 auto; }
+  h1 { font-size: 22px; margin-bottom: 6px; }
+  .hint { color: #777; font-size: 14px; margin-bottom: 20px; }
+  .actions { display: flex; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; align-items: center; }
+  .btn {
+    padding: 10px 18px; border-radius: 8px; border: none; cursor: pointer;
+    font-size: 14px; transition: .2s;
+  }
+  .btn-primary { background: #3b82f6; color: #fff; }
+  .btn-primary:hover { background: #2563eb; }
+  .btn-ghost { background: #fff; color: #555; border: 1px solid #ddd; }
+  .btn-ghost:hover { background: #f0f0f0; }
+  .count { color: #888; font-size: 13px; }
+
+  .dropzone {
+    border: 2px dashed #c7d2fe; border-radius: 12px; background: #eef2ff;
+    padding: 40px 20px; text-align: center; color: #6366f1;
+    transition: .2s; margin-bottom: 24px; cursor: pointer;
+  }
+  .dropzone.dragover { background: #e0e7ff; border-color: #6366f1; }
+  .dropzone .icon { font-size: 36px; margin-bottom: 8px; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; }
+  .card {
+    position: relative; background: #fff; border-radius: 12px; overflow: hidden;
+    box-shadow: 0 2px 8px rgba(0,0,0,.06); cursor: zoom-in;
+    transition: transform .2s, box-shadow .2s;
+  }
+  .card:hover { transform: translateY(-3px); box-shadow: 0 8px 20px rgba(0,0,0,.12); }
+  .card img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+  .card .meta {
+    padding: 8px 10px; font-size: 12px; color: #555;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .card .remove {
+    position: absolute; top: 6px; right: 6px; width: 24px; height: 24px;
+    border-radius: 50%; border: none; background: rgba(0,0,0,.55); color: #fff;
+    cursor: pointer; font-size: 16px; line-height: 1; opacity: 0; transition: .2s;
+  }
+  .card:hover .remove { opacity: 1; }
+  @media (hover: none) { .card .remove { opacity: 1; } }
+  .empty { color: #999; text-align: center; padding: 40px; }
+
+  /* 预览弹层 */
+  .lightbox {
+    position: fixed; inset: 0; background: rgba(0,0,0,.9);
+    display: none; align-items: center; justify-content: center; z-index: 1000;
+  }
+  .lightbox.open { display: flex; }
+  .lightbox img {
+    max-width: 90vw; max-height: 85vh; border-radius: 6px;
+    box-shadow: 0 10px 40px rgba(0,0,0,.5);
+  }
+  .lightbox .close {
+    position: absolute; top: 16px; right: 20px; font-size: 32px; color: #fff;
+    background: none; border: none; cursor: pointer; line-height: 1;
+  }
+  .lightbox .nav {
+    position: absolute; top: 50%; transform: translateY(-50%);
+    font-size: 44px; color: #fff; background: rgba(0,0,0,.3); border: none;
+    width: 56px; height: 56px; border-radius: 50%; cursor: pointer; line-height: 1;
+  }
+  .lightbox .prev { left: 20px; }
+  .lightbox .next { right: 20px; }
+  .lightbox .caption {
+    position: absolute; bottom: 20px; left: 0; right: 0;
+    text-align: center; color: #ddd; font-size: 14px;
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>📷 相册选择图片预览</h1>
+  <p class="hint">点击下方区域从相册选择图片，支持多选；点击缩略图可放大预览。</p>
+
+  <div class="actions">
+    <input type="file" id="fileInput" accept="image/*" multiple hidden>
+    <button class="btn btn-primary" id="pickBtn">选择图片</button>
+    <button class="btn btn-ghost" id="clearBtn">清空</button>
+    <span class="count" id="count"></span>
+  </div>
+
+  <div class="dropzone" id="dropzone">
+    <div class="icon">🖼️</div>
+    <div>点击此处选择图片，或将图片拖拽到这里</div>
+  </div>
+
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty">还没有选择图片</div>
+</div>
+
+<div class="lightbox" id="lightbox">
+  <button class="close" id="closeBtn" title="关闭">&times;</button>
+  <button class="nav prev" id="prevBtn" title="上一张">&#8249;</button>
+  <img id="lightboxImg" alt="预览">
+  <button class="nav next" id="nextBtn" title="下一张">&#8250;</button>
+  <div class="caption" id="caption"></div>
+</div>
+
+<script>
+  const fileInput = document.getElementById('fileInput');
+  const dropzone = document.getElementById('dropzone');
+  const grid = document.getElementById('grid');
+  const empty = document.getElementById('empty');
+  const countEl = document.getElementById('count');
+  const lightbox = document.getElementById('lightbox');
+  const lightboxImg = document.getElementById('lightboxImg');
+  const caption = document.getElementById('caption');
+  const prevBtn = document.getElementById('prevBtn');
+  const nextBtn = document.getElementById('nextBtn');
+
+  let items = []; // { file, url, name, size }
+  let current = -1;
+
+  function formatSize(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / 1024 / 1024).toFixed(2) + ' MB';
+  }
+
+  function addFiles(fileList) {
+    Array.from(fileList)
+      .filter(f => f.type.startsWith('image/'))
+      .forEach(file => {
+        items.push({ file, url: URL.createObjectURL(file), name: file.name, size: file.size });
+      });
+    render();
+  }
+
+  function render() {
+    grid.innerHTML = '';
+    items.forEach((item, idx) => {
+      const card = document.createElement('div');
+      card.className = 'card';
+
+      const img = document.createElement('img');
+      img.src = item.url;
+      img.alt = item.name;
+      img.addEventListener('click', () => openLightbox(idx));
+
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = `${item.name} · ${formatSize(item.size)}`;
+
+      const remove = document.createElement('button');
+      remove.className = 'remove';
+      remove.title = '移除';
+      remove.textContent = '×';
+      remove.addEventListener('click', (e) => {
+        e.stopPropagation();
+        URL.revokeObjectURL(item.url);
+        items.splice(idx, 1);
+        render();
+      });
+
+      card.append(img, meta, remove);
+      grid.appendChild(card);
+    });
+    empty.style.display = items.length ? 'none' : 'block';
+    countEl.textContent = items.length ? `已选择 ${items.length} 张` : '';
+  }
+
+  function openLightbox(idx) {
+    if (idx < 0 || idx >= items.length) return;
+    current = idx;
+    lightboxImg.src = items[idx].url;
+    caption.textContent = `${items[idx].name}（${idx + 1} / ${items.length}）`;
+    const showNav = items.length > 1;
+    prevBtn.style.display = showNav ? '' : 'none';
+    nextBtn.style.display = showNav ? '' : 'none';
+    lightbox.classList.add('open');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeLightbox() {
+    lightbox.classList.remove('open');
+    document.body.style.overflow = '';
+  }
+
+  function show(offset) {
+    if (!items.length) return;
+    openLightbox((current + offset + items.length) % items.length);
+  }
+
+  document.getElementById('pickBtn').addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => {
+    addFiles(fileInput.files);
+    fileInput.value = '';
+  });
+
+  dropzone.addEventListener('click', () => fileInput.click());
+  dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('dragover'); });
+  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+  dropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('dragover');
+    addFiles(e.dataTransfer.files);
+  });
+
+  document.getElementById('clearBtn').addEventListener('click', () => {
+    items.forEach(i => URL.revokeObjectURL(i.url));
+    items = [];
+    render();
+  });
+
+  document.getElementById('closeBtn').addEventListener('click', closeLightbox);
+  prevBtn.addEventListener('click', () => show(-1));
+  nextBtn.addEventListener('click', () => show(1));
+  lightbox.addEventListener('click', (e) => { if (e.target === lightbox) closeLightbox(); });
+  document.addEventListener('keydown', (e) => {
+    if (!lightbox.classList.contains('open')) return;
+    if (e.key === 'Escape') closeLightbox();
+    if (e.key === 'ArrowLeft') show(-1);
+    if (e.key === 'ArrowRight') show(1);
+  });
+</script>
+</body>
+</html>
